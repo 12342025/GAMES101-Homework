@@ -1,0 +1,25 @@
+
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "GAMES101 通用调试",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/${input:assignment}/build/Release/Rasterizer.exe",
+            "cwd": "${workspaceFolder}/${input:assignment}",
+            "preLaunchTask": "Build Current Assignment",
+            "args": [],
+            "stopAtEntry": false,
+            "console": "integratedTerminal"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "assignment",
+            "type": "promptString",
+            "description": "输入作业目录名称",
+            "default": "Assignment2"
+        }
+    ]
+}

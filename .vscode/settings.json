@@ -1,0 +1,12 @@
+
+{
+    "cmake.configureOnOpen": false,
+    "cmake.generator": "Visual Studio 16 2019",
+    "cmake.configureSettings": {
+        "CMAKE_TOOLCHAIN_FILE": "D:/dev/vcpkg/scripts/buildsystems/vcpkg.cmake",
+        "VCPKG_TARGET_TRIPLET": "x64-windows",
+        "CMAKE_PREFIX_PATH": "D:/dev/vcpkg/installed/x64-windows"
+    },
+    "cmake.useCMakePresets": "always",
+    "cmake.sourceDirectory": "${workspaceFolder}"
+}

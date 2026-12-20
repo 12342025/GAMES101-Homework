@@ -1,0 +1,21 @@
+# CMake 构建目录
+build/
+build_*/
+*/build/
+*/build_*/
+
+# Visual Studio
+.vs/
+*.sln
+*.vcxproj
+*.vcxproj.user
+*.pdb
+*.obj
+
+# 编译生成文件
+*.exe
+*.dll
+*.lib
+
+# VS Code 本地配置（保留项目通用配置）
+# .vscode/
