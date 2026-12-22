@@ -149,18 +149,21 @@ auto to_vec4(const Eigen::Vector3f& v3, float w = 1.0f)
     return Vector4f(v3.x(), v3.y(), v3.z(), w);
 }
 
-static bool insideTriangle(int x, int y, const Vector4f* _v){
-    Vector3f v[3];
-    for(int i=0;i<3;i++)
-        v[i] = {_v[i].x(),_v[i].y(), 1.0};
-    Vector3f f0,f1,f2;
-    f0 = v[1].cross(v[0]);
-    f1 = v[2].cross(v[1]);
-    f2 = v[0].cross(v[2]);
-    Vector3f p(x,y,1.);
-    if((p.dot(f0)*f0.dot(v[2])>0) && (p.dot(f1)*f1.dot(v[0])>0) && (p.dot(f2)*f2.dot(v[1])>0))
-        return true;
-    return false;
+static bool insideTriangle(float x, float y, const Vector4f* _v){
+    Vector3f a = _v[0].head<3>();
+    Vector3f b = _v[1].head<3>();
+    Vector3f c = _v[2].head<3>();
+    a.z() = b.z() = c.z() = 0.0f;
+
+    Vector3f p(x, y, 0.0f);
+
+    float z1 = (b - a).cross(p - a).z();
+    float z2 = (c - b).cross(p - b).z();
+    float z3 = (a - c).cross(p - c).z();
+
+    bool all_pos = (z1 > 0.0f) && (z2 > 0.0f) && (z3 > 0.0f);
+    bool all_neg = (z1 < 0.0f) && (z2 < 0.0f) && (z3 < 0.0f);
+    return all_pos || all_neg;
 }
 
 static std::tuple<float, float, float> computeBarycentric2D(float x, float y, const Vector4f* v){
@@ -259,28 +262,62 @@ static Eigen::Vector2f interpolate(float alpha, float beta, float gamma, const E
 //Screen space rasterization
 void rst::rasterizer::rasterize_triangle(const Triangle& t, const std::array<Eigen::Vector3f, 3>& view_pos) 
 {
+
+    auto v = t.toVector4();
     // TODO: From your HW3, get the triangle rasterization code.
     // TODO: Inside your rasterization loop:
     //    * v[i].w() is the vertex view space depth value z.
     //    * Z is interpolated view space depth for the current pixel
     //    * zp is depth between zNear and zFar, used for z-buffer
 
-    // float Z = 1.0 / (alpha / v[0].w() + beta / v[1].w() + gamma / v[2].w());
-    // float zp = alpha * v[0].z() / v[0].w() + beta * v[1].z() / v[1].w() + gamma * v[2].z() / v[2].w();
-    // zp *= Z;
+    // 创建三角形的 2 维 bounding box
 
-    // TODO: Interpolate the attributes:
-    // auto interpolated_color
-    // auto interpolated_normal
-    // auto interpolated_texcoords
-    // auto interpolated_shadingcoords
+    int min_x = std::max(0, static_cast<int>(std::floor(std::min({v[0].x(), v[1].x(), v[2].x()}))));
+    int max_x = std::min(width - 1, static_cast<int>(std::ceil(std::max({v[0].x(), v[1].x(), v[2].x()}))));
+    int min_y = std::max(0, static_cast<int>(std::floor(std::min({v[0].y(), v[1].y(), v[2].y()}))));
+    int max_y = std::min(height - 1, static_cast<int>(std::ceil(std::max({v[0].y(), v[1].y(), v[2].y()}))));
 
-    // Use: fragment_shader_payload payload( interpolated_color, interpolated_normal.normalized(), interpolated_texcoords, texture ? &*texture : nullptr);
-    // Use: payload.view_pos = interpolated_shadingcoords;
-    // Use: Instead of passing the triangle's color directly to the frame buffer, pass the color to the shaders first to get the final color;
-    // Use: auto pixel_color = fragment_shader(payload);
+    for (int x = min_x; x <= max_x; ++x) {
+        for (int y = min_y; y <= max_y; ++y) {
+            if (!insideTriangle(x + 0.5f, y + 0.5f, t.v)) continue;
+            
+            // 像素位置进行偏移一点计算重心坐标
+            auto [alpha, beta, gamma] = computeBarycentric2D(x + 0.5f, y + 0.5f, t.v);
 
- 
+            //当前像素插值后的 View Space 深度
+            float Z = 1.0 / (alpha / v[0].w() + beta / v[1].w() + gamma / v[2].w());
+            // 计算当前像素的NDC的深度
+            float zp = alpha * v[0].z() + beta  * v[1].z()  + gamma * v[2].z();
+
+            // TODO: Interpolate the attributes:
+            // 计算差值颜色，与上面类似，我们知道了变换到ndc的alpha = alpha / w 乘以 z
+            auto newAlpha = Z * alpha / v[0].w();
+            auto newBeta =  Z * beta / v[1].w();
+            auto newGamma = Z* gamma / v[2].w();
+
+            auto interpolated_color = newAlpha * t.color[0] + newBeta * t.color[1] + newGamma *t.color[2];
+            auto interpolated_normal = newAlpha *t.normal[0] + newBeta * t.normal[1] + newGamma * t.normal[2];
+            auto interpolated_texcoords = newAlpha * t.tex_coords[0] + newBeta * t.tex_coords[1] + newGamma * t.tex_coords[2];
+            // 透视正确插值，获取当前片元在观察空间中的三维位置
+            auto interpolated_shadingcoords = view_pos[0] * newAlpha + view_pos[1] * newBeta + view_pos[2] * newGamma;
+
+            int index = get_index(x, y);
+            if (zp > depth_buf[index]) {
+                depth_buf[index] = zp;
+
+
+                fragment_shader_payload payload( interpolated_color, interpolated_normal.normalized(), interpolated_texcoords, texture ? &*texture : nullptr);
+                payload.view_pos = interpolated_shadingcoords;
+                // Use: Instead of passing the triangle's color directly to the frame buffer, pass the color to the shaders first to get the final color;
+                
+                // 通过着色器再次更新一次颜色
+                auto pixel_color = fragment_shader(payload);
+                
+                set_pixel(Eigen::Vector2i{x,y},pixel_color);
+                
+            }
+        }
+    }
 }
 
 void rst::rasterizer::set_model(const Eigen::Matrix4f& m)
@@ -306,7 +343,7 @@ void rst::rasterizer::clear(rst::Buffers buff)
     }
     if ((buff & rst::Buffers::Depth) == rst::Buffers::Depth)
     {
-        std::fill(depth_buf.begin(), depth_buf.end(), std::numeric_limits<float>::infinity());
+        std::fill(depth_buf.begin(), depth_buf.end(), -std::numeric_limits<float>::infinity());
     }
 }
 
@@ -320,13 +357,13 @@ rst::rasterizer::rasterizer(int w, int h) : width(w), height(h)
 
 int rst::rasterizer::get_index(int x, int y)
 {
-    return (height-y)*width + x;
+    return (height - 1 - y) * width + x;
 }
 
 void rst::rasterizer::set_pixel(const Vector2i &point, const Eigen::Vector3f &color)
 {
     //old index: auto ind = point.y() + point.x() * width;
-    int ind = (height-point.y())*width + point.x();
+    int ind = get_index(point.x(), point.y());
     frame_buf[ind] = color;
 }
 
